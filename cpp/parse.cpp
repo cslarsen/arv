@@ -25,10 +25,10 @@ namespace arv {
 
 static Nucleotide CharToNucleotide[256] = {NONE};
 
-static void skip_comments(const char*& s)
+static void skip_comments(const char*& s, const char* const end)
 {
-  while ( *s == '#' )
-    while ( *s++ != '\n' )
+  while ( s < end && *s == '#' )
+    while ( s < end && *s++ != '\n' )
       ; // loop
 }
 
@@ -37,41 +37,47 @@ static bool iswhite(const char c)
   return c=='\t' || c=='\n' || c=='\r';
 }
 
-static const char*& skipwhite(const char*& s)
+static const char*& skipwhite(const char*& s, const char* const end)
 {
-  while ( iswhite(*s) ) ++s;
+  while ( s < end && iswhite(*s) ) ++s;
   return s;
 }
 
-static uint32_t parse_uint32(const char*& s)
+static uint32_t parse_uint32(const char*& s, const char* const end)
 {
   uint32_t n = 0;
 
-  while ( isdigit(*s) )
+  while ( s < end && isdigit(*s) )
     n = n*10 - '0' + *s++;
 
   return n;
 }
 
-static int32_t parse_int32(const char*& s)
+static int32_t parse_int32(const char*& s, const char* const end)
 {
   int32_t n = 0;
 
-  while ( isdigit(*s) )
+  while ( s < end && isdigit(*s) )
     n = n*10 - '0' + *s++;
 
   return n;
 }
 
-static Nucleotide parse_nucleotide(const char*& s)
+static Nucleotide parse_nucleotide(const char*& s, const char* const end)
 {
+  if ( s >= end )
+    return NONE;
+
   return CharToNucleotide[static_cast<short>(*s++)];
 }
 
-static Chromosome parse_chromo(const char*& s)
+static Chromosome parse_chromo(const char*& s, const char* const end)
 {
+  if ( s >= end )
+    return CHR_NO;
+
   if ( likely(isdigit(*s)) )
-      return static_cast<Chromosome>(parse_uint32(s));
+      return static_cast<Chromosome>(parse_uint32(s, end));
 
   const char c = *s++;
 
@@ -89,16 +95,16 @@ static Chromosome parse_chromo(const char*& s)
   return CHR_NO;
 }
 
-static Genotype parse_genotype(const char*& s)
+static Genotype parse_genotype(const char*& s, const char* const end)
 {
-  const Nucleotide first = parse_nucleotide(s);
-  const Nucleotide second = parse_nucleotide(s);
+  const Nucleotide first = parse_nucleotide(s, end);
+  const Nucleotide second = parse_nucleotide(s, end);
   return Genotype(first, second);
 }
 
-static void skipline(const char*& s)
+static void skipline(const char*& s, const char* const end)
 {
-  while ( *s != '\n' ) ++s;
+  while ( s < end && *s != '\n' ) ++s;
 }
 
 /**
@@ -118,10 +124,12 @@ void parse_file(const std::string& name, Genome& genome)
   CharToNucleotide[static_cast<short>('T')] = T;
 
   File fd(name.c_str(), O_RDONLY);
-  MMap fmap(0, filesize(fd), PROT_READ, MAP_PRIVATE, fd, 0);
+  const auto size = filesize(fd);
+  MMap fmap(0, size, PROT_READ, MAP_PRIVATE, fd, 0);
   auto s = fmap.c_str();
+  const char* const end = s + size;
 
-  skip_comments(s);
+  skip_comments(s, end);
 
   // Local cache of SNPs and RSIDs, for more locality and hence more speed. Its
   // size is somewhat arbitrary, but shouldn't be too big.
@@ -131,13 +139,13 @@ void parse_file(const std::string& name, Genome& genome)
 
   bool internal = false; // rsid or internal id
 
-  for ( ; *s; ++s ) {
+  for ( ; s < end && *s; ++s ) {
     if ( *s == 'r' )
       internal = false;
     else if ( *s == 'i' )
       internal = true;
     else {
-      skipline(s);
+      skipline(s, end);
       continue;
     }
 
@@ -146,13 +154,13 @@ void parse_file(const std::string& name, Genome& genome)
 
     // Skip i/rs prefix and parse number
     if ( !internal )
-      rsid = parse_int32(s += 2);
+      rsid = parse_int32(s += 2, end);
     else
-      rsid = -parse_int32(s += 1);
+      rsid = -parse_int32(s += 1, end);
 
-    snp.chromosome = parse_chromo(skipwhite(s));
-    snp.position = parse_uint32(skipwhite(s));
-    snp.genotype = parse_genotype(skipwhite(s));
+    snp.chromosome = parse_chromo(skipwhite(s, end), end);
+    snp.position = parse_uint32(skipwhite(s, end), end);
+    snp.genotype = parse_genotype(skipwhite(s, end), end);
 
     genome.y_chromosome |= (snp.chromosome == CHR_Y && snp.genotype.first !=
         NONE);
